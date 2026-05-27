@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pool-demo-pg
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: demo
+    ports:
+      - "5433:5432"
+    command:
+      - postgres
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_min_messages=info
+      - -c
+      - max_connections=2048
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo"]
+      interval: 30s
+      timeout: 3s
+      retries: 10

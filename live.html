@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pool size sweep — live</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    margin: 0;
+    padding: 32px;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px 0; }
+  .subtitle { font-size: 13px; opacity: 0.6; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .card {
+    background: #161b22;
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid #30363d;
+  }
+  .card h2 { font-size: 14px; margin: 0 0 12px 0; opacity: 0.85; font-weight: 500; }
+  .stat { font-size: 13px; opacity: 0.75; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  .peak { color: #7ee787; font-weight: 600; }
+  .crash { color: #ff7b72; font-weight: 600; }
+  .latest { color: #58a6ff; }
+  canvas { max-height: 360px; }
+</style>
+</head>
+<body>
+<h1>Pool size sweep — live</h1>
+<div class="subtitle">Hammering /pool with 2000 concurrent workers · vegeta · live from <code>pool-size-sweep.tsv</code></div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Throughput (req/s)  — log X axis</h2>
+    <canvas id="throughput"></canvas>
+    <div class="stat" id="stat-throughput">waiting for data…</div>
+  </div>
+  <div class="card">
+    <h2>p99 latency (ms)  — log X+Y</h2>
+    <canvas id="latency"></canvas>
+    <div class="stat" id="stat-latency">waiting for data…</div>
+  </div>
+</div>
+
+<script>
+const blue = '#58a6ff';
+const red  = '#ff7b72';
+const grid = 'rgba(255,255,255,0.08)';
+const tick = '#9aa4ad';
+
+function makeChart(canvasId, label, color, logY) {
+  return new Chart(document.getElementById(canvasId), {
+    type: 'line',
+    data: { datasets: [{
+      label, data: [],
+      borderColor: color,
+      backgroundColor: color + '33',
+      fill: true,
+      tension: 0.3,
+      pointRadius: 6,
+      pointHoverRadius: 8,
+      pointBackgroundColor: color,
+    }] },
+    options: {
+      responsive: true,
+      animation: { duration: 500, easing: 'easeOutCubic' },
+      scales: {
+        x: {
+          type: 'logarithmic',
+          title: { display: true, text: 'pool size', color: tick },
+          grid: { color: grid }, ticks: { color: tick },
+        },
+        y: {
+          type: logY ? 'logarithmic' : 'linear',
+          title: { display: true, text: label, color: tick },
+          beginAtZero: !logY,
+          grid: { color: grid }, ticks: { color: tick },
+        }
+      },
+      plugins: { legend: { display: false } },
+    }
+  });
+}
+
+const tChart = makeChart('throughput', 'req/s', blue, false);
+const lChart = makeChart('latency',    'p99 ms', red,  true);
+
+async function poll() {
+  try {
+    const r = await fetch('pool-size-sweep.tsv?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const text = await r.text();
+    const rows = text.trim().split('\n').slice(1).map(l => l.split('\t')).filter(c => c.length >= 5);
+    if (!rows.length) return;
+
+    const sizes = rows.map(c => +c[0]);
+    const thr   = rows.map(c => +c[1]);
+    const p99   = rows.map(c => +c[4]);
+
+    tChart.data.datasets[0].data = sizes.map((s,i) => ({ x: s, y: thr[i] }));
+    lChart.data.datasets[0].data = sizes.map((s,i) => ({ x: s, y: p99[i] }));
+    tChart.update();
+    lChart.update();
+
+    const peakIdx = thr.indexOf(Math.max(...thr));
+    const latestIdx = sizes.length - 1;
+    document.getElementById('stat-throughput').innerHTML =
+      `<span class="peak">PEAK</span> pool=${sizes[peakIdx]} → ${thr[peakIdx].toLocaleString()} req/s · ` +
+      `<span class="latest">latest</span> pool=${sizes[latestIdx]} → ${thr[latestIdx].toLocaleString()} req/s`;
+
+    const worstIdx = p99.indexOf(Math.max(...p99));
+    document.getElementById('stat-latency').innerHTML =
+      `<span class="latest">latest</span> pool=${sizes[latestIdx]} → p99 ${p99[latestIdx]} ms · ` +
+      `<span class="crash">worst</span> pool=${sizes[worstIdx]} → p99 ${p99[worstIdx]} ms`;
+  } catch (_) { /* TSV not present yet */ }
+}
+
+poll();
+setInterval(poll, 500);
+</script>
+</body>
+</html>
